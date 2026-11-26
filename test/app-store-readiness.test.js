@@ -25,7 +25,8 @@ test('the project has a reproducible Capacitor iOS shell for SUMSN', () => {
     assert.ok(packageJson.devDependencies['@capacitor/cli']);
     assert.equal(packageJson.scripts['native:sync'], 'cap sync ios');
     assert.match(capacitorConfig, /appId:\s*["']com\.sumsn\.shipping["']/);
-    assert.match(capacitorConfig, /appName:\s*["']SUMSN["']/);
+    assert.match(capacitorConfig, /appName:\s*["']سومسن شحن["']/);
+    assert.match(infoPlist, /<key>CFBundleDisplayName<\/key>\s*<string>سومسن شحن<\/string>/);
     assert.match(capacitorConfig, /url:\s*["']https:\/\/sumsn\.com["']/);
     assert.match(capacitorConfig, /cleartext:\s*false/);
 });
