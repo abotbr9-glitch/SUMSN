@@ -2,8 +2,16 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$SourceDirectory,
     [Parameter(Mandatory = $true)]
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [ValidateSet(1206, 1284)]
+    [int]$Width = 1284,
+    [ValidateSet(2622, 2778)]
+    [int]$Height = 2778
 )
+
+if (($Width -eq 1206 -and $Height -ne 2622) -or ($Width -eq 1284 -and $Height -ne 2778)) {
+    throw 'Use 1206x2622 or 1284x2778 for an App Store screenshot set.'
+}
 
 Add-Type -AssemblyName System.Drawing
 
@@ -24,7 +32,7 @@ foreach ($item in $images) {
 
     $source = [System.Drawing.Image]::FromFile($sourcePath)
     $icon = [System.Drawing.Image]::FromFile($iconPath)
-    $canvas = [System.Drawing.Bitmap]::new(1284, 2778, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $canvas = [System.Drawing.Bitmap]::new($Width, $Height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $graphics = [System.Drawing.Graphics]::FromImage($canvas)
     $titleFont = [System.Drawing.Font]::new('Tahoma', 70, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
     $subtitleFont = [System.Drawing.Font]::new('Tahoma', 38, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
@@ -47,6 +55,7 @@ foreach ($item in $images) {
         $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
         $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
         $graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+        $graphics.ScaleTransform($Width / 1284.0, $Height / 2778.0)
         $graphics.FillRectangle($background, 0, 0, 1284, 2778)
         $graphics.DrawImage($icon, [System.Drawing.Rectangle]::new(1064, 80, 140, 140))
         $graphics.DrawString('سومسن شحن', $brandFont, $blueBrush,
@@ -93,3 +102,4 @@ foreach ($item in $images) {
         $rightAligned.Dispose()
     }
 }
+
