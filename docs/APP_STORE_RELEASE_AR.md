@@ -2,7 +2,7 @@
 
 ## الحالة الحالية
 
-- اسم التطبيق: `SUMSN`
+- اسم التطبيق في المتجر وعلى شاشة iPhone: `سومسن شحن`
 - Bundle ID: `com.sumsn.shipping`
 - الإصدار الأول: `1.0`
 - رقم البناء الأول: `1`
@@ -58,7 +58,7 @@ SUMSN يبيع بوليصة شحن وخدمة نقل تُستهلك خارج ا�
    - اختر Team الصحيح.
    - تحقق أن Bundle Identifier هو `com.sumsn.shipping`.
 3. من General:
-   - Display Name: `SUMSN`
+   - Display Name: `سومسن شحن`
    - Version: `1.0`
    - Build: `1`
    - Deployment Target: iOS 15 أو أحدث.
@@ -85,7 +85,7 @@ SUMSN يبيع بوليصة شحن وخدمة نقل تُستهلك خارج ا�
 
 1. افتح Apps ثم New App.
 2. Platforms: iOS.
-3. Name: `SUMSN`، وإذا كان الاسم غير متاح استخدم `SUMSN Shipping`.
+3. Name: `سومسن شحن`.
 4. Primary Language: Arabic.
 5. Bundle ID: `com.sumsn.shipping`.
 6. SKU مقترح: `SUMSN-IOS-001`.

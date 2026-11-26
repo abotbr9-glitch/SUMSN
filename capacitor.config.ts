@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.sumsn.shipping",
-  appName: "SUMSN",
+  appName: "سومسن شحن",
   webDir: "native-shell",
   appendUserAgent: " SUMSN-Native/1.0",
   backgroundColor: "#f7faff",
