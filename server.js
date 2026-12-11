@@ -900,7 +900,12 @@ function sameOriginRequest(req) {
     }
 
     try {
-        return new URL(origin).origin === new URL(PUBLIC_BASE_URL).origin;
+        const originUrl = new URL(origin);
+        if (originUrl.origin === new URL(PUBLIC_BASE_URL).origin) return true;
+        // Preview deployments serve from their own host; accept only a
+        // true same-origin request (Origin host === Host header).
+        const host = String(req.headers.host || '').trim().toLowerCase();
+        return Boolean(host) && originUrl.host.toLowerCase() === host;
     } catch {
         return false;
     }
