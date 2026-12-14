@@ -21,12 +21,6 @@ const {
 } = require('./lib/password-security');
 const { customerPrice } = require('./lib/shipping-pricing');
 const {
-    appendGuestToken,
-    createGuestToken,
-    guestTokenMatchesHash,
-    hashGuestToken
-} = require('./lib/guest-access');
-const {
     DeleteObjectsCommand,
     GetObjectCommand,
     PutObjectCommand,
@@ -150,10 +144,6 @@ const AUTH_SECRET =
 const ENABLE_CUSTOMER_ACCOUNTS =
     process.env.ENABLE_CUSTOMER_ACCOUNTS === 'true';
 const SESSION_COOKIE_NAME = 'sumsn_session';
-const ENABLE_GUEST_CHECKOUT =
-    process.env.ENABLE_GUEST_CHECKOUT === 'true';
-const GUEST_COOKIE_NAME = 'sumsn_guest';
-const GUEST_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SEARCH_LOG_RETENTION_DAYS = 90;
 const ABANDONED_PAYMENT_PAYLOAD_RETENTION_MS =
@@ -340,11 +330,6 @@ const shipmentSchema = new mongoose.Schema({
         trim: true,
         default: ''
     },
-    guestAccessTokenHash: {
-        type: String,
-        default: '',
-        select: false
-    },
     contentsDescription: {
         type: String,
         default: ''
@@ -432,11 +417,6 @@ const paymentSchema = new mongoose.Schema(
             lowercase: true,
             trim: true,
             default: ''
-        },
-        guestAccessTokenHash: {
-            type: String,
-            default: '',
-            select: false
         },
         requestId: {
             type: String,
@@ -820,40 +800,6 @@ function customerAccountsEnabled() {
     return ENABLE_CUSTOMER_ACCOUNTS && Boolean(AUTH_SECRET);
 }
 
-function guestCheckoutEnabled() {
-    return ENABLE_GUEST_CHECKOUT;
-}
-
-function guestCookieValue(req) {
-    return parseCookies(req)[GUEST_COOKIE_NAME] || '';
-}
-
-function guestOwnsRecord(req, record) {
-    return Boolean(
-        record &&
-        guestTokenMatchesHash(
-            guestCookieValue(req),
-            record.guestAccessTokenHash
-        )
-    );
-}
-
-function setGuestCookie(res, req, token) {
-    res.cookie(
-        GUEST_COOKIE_NAME,
-        appendGuestToken(guestCookieValue(req), token),
-        {
-            httpOnly: true,
-            secure:
-                process.env.NODE_ENV === 'production' ||
-                PUBLIC_BASE_URL.startsWith('https://'),
-            sameSite: 'lax',
-            maxAge: GUEST_COOKIE_MAX_AGE_MS,
-            path: '/'
-        }
-    );
-}
-
 function emailServiceConfigured() {
     return Boolean(RESEND_API_KEY || transporter);
 }
@@ -900,12 +846,7 @@ function sameOriginRequest(req) {
     }
 
     try {
-        const originUrl = new URL(origin);
-        if (originUrl.origin === new URL(PUBLIC_BASE_URL).origin) return true;
-        // Preview deployments serve from their own host; accept only a
-        // true same-origin request (Origin host === Host header).
-        const host = String(req.headers.host || '').trim().toLowerCase();
-        return Boolean(host) && originUrl.host.toLowerCase() === host;
+        return new URL(origin).origin === new URL(PUBLIC_BASE_URL).origin;
     } catch {
         return false;
     }
@@ -3298,23 +3239,17 @@ app.get('/api/shipment-label', async (req, res) => {
     try {
         const user = await authenticatedUser(req);
 
-        await connectToDatabase();
+        if (!user) {
+            return res.status(401).send('سجّل الدخول لفتح بوليصتك.');
+        }
 
         const shipment = await Shipment.findOne({
-            otoOrderId: orderId
-        }).select('+guestAccessTokenHash');
+            otoOrderId: orderId,
+            userId: user._id
+        });
 
-        const ownsShipment = shipment && (
-            (user && String(shipment.userId || '') === String(user._id)) ||
-            guestOwnsRecord(req, shipment)
-        );
-
-        if (!ownsShipment) {
-            return res.status(user ? 404 : 401).send(
-                user
-                    ? 'لم يتم العثور على البوليصة.'
-                    : 'سجّل الدخول لفتح بوليصتك.'
-            );
+        if (!shipment) {
+            return res.status(404).send('لم يتم العثور على البوليصة.');
         }
 
         let storedLabel = null;
@@ -3354,7 +3289,7 @@ app.get('/api/shipment-label', async (req, res) => {
             if (r2StorageConfigured()) {
                 const objectKey =
                     shipment.labelObjectKey ||
-                    shipmentLabelObjectKey(user?._id, orderId);
+                    shipmentLabelObjectKey(user._id, orderId);
 
                 try {
                     await saveLabelToR2({
@@ -3507,7 +3442,6 @@ app.get('/api/auth/config', (req, res) => {
     res.json({
         success: true,
         enabled: customerAccountsEnabled(),
-        guestEnabled: guestCheckoutEnabled(),
         emailReady: emailServiceConfigured(),
         supportEmail: SUPPORT_EMAIL
     });
@@ -4625,7 +4559,7 @@ async function createPaidShipment(payment) {
         {
             new: true
         }
-    ).select('+shipmentPayload +guestAccessTokenHash');
+    ).select('+shipmentPayload');
 
     if (!locked) {
         return Payment.findById(payment._id);
@@ -4997,10 +4931,8 @@ async function createPaidShipment(payment) {
             customerEmail: locked.customerEmail,
             contentsDescription:
                 String(body.contentsDescription || '').trim(),
-            guestAccessTokenHash:
-                locked.guestAccessTokenHash || '',
             emailDeliveryStatus:
-                locked.customerEmail && emailServiceConfigured()
+                emailServiceConfigured()
                     ? 'pending'
                     : 'skipped',
             fromCity: body.senderCity,
@@ -5016,7 +4948,7 @@ async function createPaidShipment(payment) {
             ...labelStorage
         });
 
-        if (locked.customerEmail && emailServiceConfigured()) {
+        if (emailServiceConfigured()) {
             try {
                 const emailResult = await sendShipmentCreatedEmail({
                     user: {
@@ -5098,7 +5030,7 @@ async function currentShipmentForPayment(payment) {
 }
 
 app.post('/api/national-address', async (req, res) => {
-    if (!customerAccountsEnabled() && !guestCheckoutEnabled()) {
+    if (!customerAccountsEnabled()) {
         return res.status(503).json({
             success: false,
             message: 'خدمة حسابات العملاء غير مفعّلة حاليًا.'
@@ -5118,7 +5050,7 @@ app.post('/api/national-address', async (req, res) => {
         });
     }
 
-    if (!user && !guestCheckoutEnabled()) {
+    if (!user) {
         return res.status(401).json({
             success: false,
             message: 'سجّل الدخول أولًا للتحقق من العنوان المختصر.'
@@ -5184,10 +5116,8 @@ app.post('/api/national-address', async (req, res) => {
 
 app.post('/api/create-shipment', async (req, res) => {
     let shipmentUser = null;
-    let guestToken = '';
-    let guestTokenHash = '';
 
-    if (customerAccountsEnabled() || guestCheckoutEnabled()) {
+    if (customerAccountsEnabled()) {
         try {
             shipmentUser = await authenticatedUser(req);
         } catch (error) {
@@ -5199,23 +5129,14 @@ app.post('/api/create-shipment', async (req, res) => {
             });
         }
 
-        if (!shipmentUser && !guestCheckoutEnabled()) {
+        if (!shipmentUser) {
             return res.status(401).json({
                 success: false,
                 message: 'سجّل الدخول أولًا للدفع وحفظ بوليصتك.'
             });
         }
 
-        if (shipmentUser) {
-            req.body.email = shipmentUser.email;
-        } else {
-            // Guest checkout: email is optional (waybill is shown after
-            // payment and can be saved/shared). A random access token,
-            // stored only as a hash, owns this order.
-            guestToken = createGuestToken();
-            guestTokenHash = hashGuestToken(guestToken);
-            req.body.email = String(req.body.email || '').trim();
-        }
+        req.body.email = shipmentUser.email;
     }
 
     if (
@@ -5243,7 +5164,7 @@ app.post('/api/create-shipment', async (req, res) => {
     }
 
     const required = [
-        ...(shipmentUser ? ['email'] : []),
+        'email',
         'contentsDescription',
         'senderName',
         'senderCity',
@@ -5344,7 +5265,7 @@ app.post('/api/create-shipment', async (req, res) => {
     const shortAddressPattern = /^[A-Z]{4}[0-9]{4}$/;
 
     if (
-        (body.email && !validEmail(body.email)) ||
+        !validEmail(body.email) ||
         body.contentsDescription.length < 2 ||
         body.senderName.length < 2 ||
         body.receiverName.length < 2 ||
@@ -5371,9 +5292,7 @@ app.post('/api/create-shipment', async (req, res) => {
 
     const identity =
         shipmentUser?._id ||
-        (guestTokenHash
-            ? `guest:${guestTokenHash}`
-            : body.email);
+        body.email;
     const orderSuffix = crypto
         .createHash('sha256')
         .update(`${identity}:${body.requestId}`)
@@ -5388,19 +5307,7 @@ app.post('/api/create-shipment', async (req, res) => {
         const existing = await Payment.findOne({
             orderNumber,
             userId: shipmentUser?._id || null
-        }).select('+guestAccessTokenHash');
-
-        if (
-            existing &&
-            !shipmentUser &&
-            existing.guestAccessTokenHash &&
-            !guestOwnsRecord(req, existing)
-        ) {
-            return res.status(409).json({
-                success: false,
-                message: 'هذه المحاولة مستخدمة سابقًا. أنشئ طلبًا جديدًا.'
-            });
-        }
+        });
 
         if (existing) {
             if (existing.status === 'shipment_created') {
@@ -5499,7 +5406,6 @@ app.post('/api/create-shipment', async (req, res) => {
 
         const payment = await Payment.create({
             userId: shipmentUser?._id || null,
-            guestAccessTokenHash: guestTokenHash,
             customerEmail: body.email,
             requestId: body.requestId,
             orderNumber,
@@ -5552,13 +5458,8 @@ app.post('/api/create-shipment', async (req, res) => {
         payment.providerPaymentStatus = 'PENDING';
         await payment.save();
 
-        if (guestToken) {
-            setGuestCookie(res, req, guestToken);
-        }
-
         res.json({
             ...tuwaiqPayPublicState(payment),
-            guest: Boolean(guestToken),
             paymentRequired: true,
             paymentPageUrl:
                 `/tuwaiq-payment.html?orderNumber=${encodeURIComponent(orderNumber)}`
@@ -5614,26 +5515,20 @@ app.get('/api/tuwaiqpay/payments/:orderNumber', async (req, res) => {
     try {
         const user = await authenticatedUser(req);
 
+        if (!user) {
+            return res.status(401).json({
+                success: false,
+                message: 'سجّل الدخول لعرض حالة الدفع.'
+            });
+        }
+
         await connectToDatabase();
 
         let payment = await Payment.findOne({
             orderNumber: String(req.params.orderNumber || '').trim(),
+            userId: user._id,
             paymentMethod: 'tuwaiqpay'
-        }).select('+shipmentPayload +guestAccessTokenHash');
-
-        const ownsPayment = payment && (
-            (user && String(payment.userId || '') === String(user._id)) ||
-            guestOwnsRecord(req, payment)
-        );
-
-        if (!ownsPayment) {
-            return res.status(user ? 404 : 401).json({
-                success: false,
-                message: user
-                    ? 'لم يتم العثور على طلب الدفع.'
-                    : 'سجّل الدخول لعرض حالة الدفع.'
-            });
-        }
+        }).select('+shipmentPayload');
 
         if (!payment) {
             return res.status(404).json({
